@@ -14,8 +14,10 @@ sql-generator = "sql_generator.cli:main"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.13,<8",
     "pre-commit>=4.4,<5",
     "pytest>=8,<10",
+    "pytest-cov>=7,<8",
     "ruff>=0.11,<1",
 ]
 
@@ -28,7 +30,16 @@ cache-dir = ".cache/uv"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --import-mode=importlib"
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["src/sql_generator"]
+branch = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+include_namespace_packages = true
 
 [tool.ruff]
 line-length = 100

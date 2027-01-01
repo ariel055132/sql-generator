@@ -118,20 +118,44 @@ UC_DEMO_01 ON (CODE, CREATED_USER_ID);
 
 [GitHub Actions](https://github.com/ariel055132/sql-generator/actions/workflows/ci.yml) 會在每次 push 以及 PR 建立、更新程式碼或重新開啟時執行 CI。已開啟 PR 的分支再次推送時，會分別檢查推送的提交和 PR 的預合併結果。
 
-CI 在 Ubuntu 上平行執行 Ruff 和 Python 3.12、3.13 的 pytest。Ruff 只檢查程式碼與格式，涵蓋 `src/`、`tests/` 和 Codex Hook 腳本。測試會在暫存目錄建立模擬工作簿，並以 [預期 DDL](tests/fixtures/demo.sql) 核對完整輸出，無需業務文件或 Oracle 帳號。
+CI 在 Ubuntu 上平行執行 Ruff 和 Python 3.12、3.13 的 pytest。Ruff 只檢查程式碼與格式，涵蓋 `src/`、`tests/`、`scripts/` 和 Codex Hook 腳本。測試會在暫存目錄建立模擬工作簿，並以 [預期 DDL](tests/fixtures/demo.sql) 核對完整輸出，無需業務文件或 Oracle 帳號。
 
 在專案根目錄執行以下指令，可用本機 Python 版本重現檢查。若依賴宣告與 `uv.lock` 不一致，安裝步驟會失敗。
 
 ```sh
 uv sync --locked --dev
-uv run --no-sync ruff check --no-fix src tests .codex/ruff_after_edit.py
-uv run --no-sync ruff format --check src tests .codex/ruff_after_edit.py
+uv run --no-sync ruff check --no-fix src tests scripts .codex/ruff_after_edit.py
+uv run --no-sync ruff format --check src tests scripts .codex/ruff_after_edit.py
 uv run --no-sync pytest -q
 ```
 
 [類別圖](docs/class-diagram.png) · [Mermaid 原始碼](docs/class-diagram.mmd)
 
 CLI 呼叫 SchemaService 逐份讀取與驗證工作簿。OracleSqlGenerator 逐表產生 DDL，SqlFileWriter 負責暫存、發布與失敗復原。擴充資料庫時可實作 SqlGenerator 介面，並同步處理目標資料庫的型別、函式和驗證規則。原始 Excel、產生的業務 SQL、虛擬環境與快取應留在本機。
+
+### 測試覆蓋率
+
+在 GitHub Actions 開啟該次 CI 的 Summary，查看 Python 3.13 的 **Test coverage**。同一次 pytest 會收集 CLI 子程序的執行結果。現階段只提供報告，沒有最低百分比要求。測試失敗或無法正確產生報告時，檢查仍會失敗。
+
+| 指標 | 計算範圍 |
+| --- | --- |
+| Project lines | `src/sql_generator/` 內已執行的 Python 行數 ÷ 可執行行數，包含未匯入的模組。 |
+| Branches | 已走過的條件分支數 ÷ 可走的分支數，與行覆蓋率分開顯示。 |
+| Diff lines | 僅 PR 計算。取目標分支提交與實際受測的預合併提交之間，新增或修改的可執行 Python 行，列出其中的已執行比例與漏測行。 |
+
+只改文件、測試、註解或 SQL 模板，沒有可量測的變更行時，Diff 顯示 `N/A`。缺少比較提交或報告檔案對應不完整時會報錯。模板輸出仍由完整 DDL 比對驗證。PR 保留必要檢查名稱 `pytest (Python 3.13)`，一般推送則顯示 `pytest (Python 3.13) push`。
+
+本機在專案根目錄同步開發依賴後，選一條指令執行完整測試。若要與 CI 比對，使用 Python 3.13，並核對報告中的提交與 Python 版本。
+
+```sh
+# 全專案與分支覆蓋率
+uv run --no-sync python scripts/coverage_report.py
+
+# 另計算從指定的本機 Git 參照到 HEAD 的差異
+uv run --no-sync python scripts/coverage_report.py --base origin/main
+```
+
+`--base` 接受本機已有的提交 SHA 或分支名稱。`src/sql_generator/` 須沒有未提交的修改，避免行號與 HEAD 不一致。重現特定 PR 時，請在相同預合併提交上使用摘要中的 Diff base SHA。每次執行在 `.cache/coverage/` 下建立獨立目錄，成功後可查看 `coverage.json` 和 `summary.md`。這些檔案不納入版本控制。
 
 ### 提交前自動檢查
 

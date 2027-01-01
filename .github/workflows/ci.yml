@@ -31,13 +31,14 @@ jobs:
         id: sync
         run: uv sync --locked --only-dev
       - name: Lint
-        run: uv run --no-sync ruff check --no-fix src tests .codex/ruff_after_edit.py
+        run: uv run --no-sync ruff check --no-fix src tests scripts .codex/ruff_after_edit.py
       - name: Check formatting
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        run: uv run --no-sync ruff format --check src tests .codex/ruff_after_edit.py
+        run: uv run --no-sync ruff format --check src tests scripts .codex/ruff_after_edit.py
 
   pytest:
-    name: pytest (Python ${{ matrix.python }})
+    # Only the PR run reports diff coverage under the required Python 3.13 name.
+    name: pytest (Python ${{ matrix.python }})${{ github.event_name == 'push' && matrix.python == '3.13' && ' push' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -48,6 +49,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Tests run on the synthetic merge. Its first parent is the PR base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.python == '3.13' && 2 || 1 }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
@@ -58,4 +61,15 @@ jobs:
       - name: Install project and development tools
         run: uv sync --locked --dev
       - name: Run tests
+        if: matrix.python == '3.12'
         run: uv run --no-sync pytest -q
+      - name: Run tests and report coverage
+        if: matrix.python == '3.13'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            args=(--base "${BASE_SHA:?Missing PR base SHA}")
+          fi
+          uv run --no-sync python scripts/coverage_report.py "${args[@]}"
