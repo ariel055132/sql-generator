@@ -1,0 +1,89 @@
+%%{init: {"themeVariables":{"noteBkgColor":"#ffffff","noteBorderColor":"#9e9e9e"}}}%%
+classDiagram
+    direction LR
+    namespace Application {
+    class SchemaService["✏️ SchemaService"]:::changed {
+        -ExcelSchemaReader reader
+        -SchemaValidator validator
+        -SqlGenerator generator
+        -SqlFileWriter writer 🆕
+        +validate(Path source) SchemaReport
+        +generate(Path source, Path output_dir, bool force) SchemaReport ✏️
+        +generate_batch(list~Path~ sources, Path output_dir, bool force) dict~Path,SchemaReport~ 🆕
+    }
+    class SqlFileWriter["🆕 SqlFileWriter"]:::added {
+        +write(Path output_dir, dict~str,str~ files, bool force) void
+    }
+    class ExcelSchemaReader {
+        +read(Path source) SchemaReport
+    }
+    class SchemaValidator {
+        -frozenset~str~ required_columns
+        +validate(list~TableSchema~ tables) list~ValidationError~
+    }
+    }
+    namespace OracleDDL {
+    class SqlGenerator {
+        <<interface>>
+        +generate(list~TableSchema~ tables) str
+    }
+    class OracleSqlGenerator {
+        +generate(list~TableSchema~ tables) str
+    }
+    }
+    namespace Model {
+    class SchemaReport {
+        +list~TableSchema~ tables
+        +list~ValidationError~ errors
+        +is_valid() bool
+    }
+    class ValidationError {
+        +str sheet_name
+        +str cell_reference
+        +str code
+        +str message
+    }
+    class TableSchema {
+        +str sheet_name
+        +str schema_name
+        +str table_name
+        +str comment
+        +str sequence_name
+        +str primary_key
+        +list~ColumnSchema~ columns
+        +list~IndexSchema~ indexes
+    }
+    class ColumnSchema {
+        +int row_number
+        +str name
+        +str comment
+        +str data_type
+        +bool nullable
+        +Optional~str~ default_value
+    }
+    class IndexSchema {
+        +str name
+        +bool unique
+        +list~str~ columns
+    }
+
+    }
+    SchemaService o-- ExcelSchemaReader
+    SchemaService o-- SchemaValidator
+    SchemaService o-- SqlGenerator
+    SchemaService o-- SqlFileWriter
+    SchemaService ..> SchemaReport
+    ExcelSchemaReader ..> SchemaReport
+    SchemaValidator ..> TableSchema
+    SchemaValidator ..> ValidationError
+    OracleSqlGenerator ..|> SqlGenerator
+    SqlGenerator ..> TableSchema
+    SchemaReport "1" *-- "*" TableSchema
+    SchemaReport "1" *-- "*" ValidationError
+    TableSchema "1" *-- "*" ColumnSchema
+    TableSchema "1" *-- "*" IndexSchema
+
+    classDef added fill:#d4edda,stroke:#2e7d32,color:#1b1b1b
+    classDef changed fill:#fff3cd,stroke:#b8860b,color:#1b1b1b
+    note "V1.1　🆕 新增　✏️ 修改"
+    note for SchemaService "✏️ generate() 以目錄為輸出目標，單檔與批次共用逐表產生流程"

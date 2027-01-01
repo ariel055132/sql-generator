@@ -1,0 +1,21 @@
+# Local business documents and generated DDL
+/input/*
+!/input/.gitkeep
+/output/*
+!/output/.gitkeep
+*.xlsx
+*.xls
+*.sql
+!tests/fixtures/*.sql
+
+# Python tools and isolated environments
+.venv/
+.cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+.DS_Store

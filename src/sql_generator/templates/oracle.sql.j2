@@ -1,0 +1,27 @@
+{% set name = table.schema_name ~ "." ~ table.table_name %}
+-- TABLE: {{ name }}
+CREATE SEQUENCE {{ table.schema_name }}.{{ table.sequence_name }}
+    START WITH 1
+    INCREMENT BY 1
+    NOCYCLE;
+
+CREATE TABLE {{ name }} (
+{% for column in table.columns %}
+    {{ column | definition }},
+{% endfor %}
+    CONSTRAINT PK_{{ table.table_name }} PRIMARY KEY ({{ table.primary_key }}){% for index in table.indexes if index.unique %},
+    CONSTRAINT {{ index.name }} UNIQUE ({{ index.columns | join(", ") }}){% endfor %}
+
+);
+
+{% for index in table.indexes if not index.unique %}
+CREATE INDEX {{ table.schema_name }}.{{ index.name }}
+    ON {{ name }} ({{ index.columns | join(", ") }});
+
+{% endfor %}
+{% if table.comment %}
+COMMENT ON TABLE {{ name }} IS {{ table.comment | literal }};
+{% endif %}
+{% for column in table.columns if column.comment %}
+COMMENT ON COLUMN {{ name }}.{{ column.name }} IS {{ column.comment | literal }};
+{% endfor %}
