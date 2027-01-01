@@ -140,3 +140,13 @@ uv run --no-sync pre-commit install
 若 Ruff 修改檔案或仍有錯誤，本次提交會中止。請用 `git diff` 檢視修改、修正剩餘問題，再用 `git add -p` 選擇要暫存的內容，確認 `git diff --cached` 後重新提交。Hook 不會自動暫存修改或執行 pytest。
 
 可用 `uv run --no-sync pre-commit run --all-files` 主動檢查所有受版本控制的 Python 檔案。這個指令也會套用修正與格式化。
+
+### Codex 編輯後自動排版
+
+1. 在專案根目錄執行 `uv sync --locked --no-python-downloads`。Hook 需要 `git` 和 `python3`（3.9 以上）。
+2. 從這個儲存庫啟動 Codex CLI。確認信任專案後，檢閱 [Hook 設定](.codex/hooks.json) 和 [執行腳本](.codex/ruff_after_edit.py)。
+3. 輸入 `/hooks`，選取 `PostToolUse` 下的 `Checking edited Python files with Ruff`。確認指令後信任該 Hook，未信任時 Codex 會略過它。
+
+Codex 透過 `apply_patch` 成功新增、修改或搬移 `.py`、`.pyi` 檔案後，Hook 會用專案的 Ruff 排版整份受影響檔案，再回報 lint 診斷。排版可能改動同檔其他行，後續編輯前請重新讀取檔案。編輯階段保留尚未使用的 import，安全修正交由 pre-commit 處理。
+
+從其他專案開啟的對話、Shell 指令直接寫檔和一般 IDE 存檔都不會觸發此 Hook。它不會執行 pytest、暫存或提交變更。可請 Codex 透過 `apply_patch` 在測試檔寫入 `value=  1`，檢查是否自動變為 `value = 1`。

@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && python3 -I \"$root/.codex/ruff_after_edit.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking edited Python files with Ruff"
+          }
+        ]
+      }
+    ]
+  }
+}
