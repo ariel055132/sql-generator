@@ -35,6 +35,8 @@ def test_all_required(book, save_book, row, name):
         ("D7", None, "COL003"),
         ("D8", "VARCHAR2(0)", "COL006"),
         ("D8", "NUMBER(39,0)", "COL006"),
+        ("D9", "TIMESTAMP(10)", "COL006"),
+        ("D12", "NVARCHAR2(20 BYTE)", "COL006"),
         ("D8", "TEXT", "COL006"),
         ("D8", "DATE DEFAULT NULL", "COL006"),
         ("F7", "0); DROP TABLE demo", "COL006"),
@@ -52,6 +54,36 @@ def test_invalid_schema(book, save_book, cell, value, code):
     book["DEMO"][cell] = value
     issues = _errors(save_book(book))
     assert (cell, code) in [(e.cell_reference, e.code) for e in issues]
+
+
+def test_character_length_units_depend_on_type(book, save_book):
+    sheet = book["DEMO"]
+    sheet["D8"] = "NVARCHAR2(20)"
+    sheet["D12"] = "VARCHAR2(20 BYTE)"
+    assert not _errors(save_book(book))
+
+
+def test_reserved_table_name_even_when_catalog_and_sheet_agree(book, save_book):
+    sheet = book["DEMO"]
+    sheet.title = "SELECT"
+    book["index"]["B2"] = sheet["C1"] = "SELECT"
+    sheet["C3"] = None
+    issues = _errors(save_book(book))
+    assert [(e.sheet_name, e.cell_reference, e.code) for e in issues] == [
+        ("SELECT", "C1", "SCH003")
+    ]
+
+
+def test_index_name_collides_with_later_primary_key_in_same_schema(book, save_book):
+    extra = book.copy_worksheet(book["DEMO"])
+    extra.title = "EXTRA"
+    extra["C1"] = "EXTRA"
+    extra["C3"] = extra["C4"] = None
+    book["index"].append([None, "EXTRA", None, None, "APP"])
+    book["DEMO"]["C4"] = "INDEX PK_EXTRA ON (CODE)"
+    issues = _errors(save_book(book))
+    assert [(e.sheet_name, e.cell_reference, e.code) for e in issues] == [("EXTRA", "C1", "IDX003")]
+    assert "PK_EXTRA" in issues[0].message
 
 
 def test_scope_and_multiple_errors(book, save_book):

@@ -67,6 +67,84 @@ def test_concurrent_file_is_not_overwritten_or_removed(tmp_path, monkeypatch):
     assert set(root.rglob("*")) == {second.parent, second}
 
 
+def test_replaced_target_aborts_publish_and_rolls_back_earlier_files(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    folder = root / "book"
+    folder.mkdir(parents=True)
+    old, new, last = folder / "OLD.sql", folder / "NEW.sql", folder / "LAST.sql"
+    old.write_bytes(b"original")
+    last.write_bytes(b"previous")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"other writer")
+    link = os.link
+
+    def replace_after_publish(src, dst):
+        link(src, dst)
+        if dst == new:
+            assert old.read_bytes() == b"changed" and new.read_bytes() == b"created"
+            # Replace the file itself between preflight and the last publication.
+            replacement.replace(last)
+
+    monkeypatch.setattr(os, "link", replace_after_publish)
+    files = {"book/OLD.sql": "changed", "book/NEW.sql": "created", "book/LAST.sql": "last"}
+    with pytest.raises(OSError, match="Output changed during generation") as error:
+        SqlFileWriter().write(root, files, True)
+    assert str(last) in str(error.value)
+    assert last.read_bytes() == b"other writer"
+    assert old.read_bytes() == b"original"
+    assert set(root.rglob("*")) == {folder, old, last}
+
+
+def test_rollback_preserves_external_replacement_and_reports_backup(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    first = root / "book" / "FIRST.sql"
+    first.parent.mkdir(parents=True)
+    first.write_bytes(b"original")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"other writer")
+    last = first.with_name("LAST.sql")
+    link = os.link
+
+    def fail_last(src, dst):
+        if dst == last:
+            assert first.read_bytes() == b"changed"
+            replacement.replace(first)
+            raise PermissionError("last write blocked")
+        return link(src, dst)
+
+    monkeypatch.setattr(os, "link", fail_last)
+    with pytest.raises(OSError, match="File changed during rollback") as error:
+        SqlFileWriter().write(root, {"book/FIRST.sql": "changed", "book/LAST.sql": "last"}, True)
+    (recovery,) = root.glob(".sql-generator-*")
+    assert f"Recovery files: {recovery}" in str(error.value)
+    assert (recovery / "book" / "FIRST.bak").read_bytes() == b"original"
+    assert first.read_bytes() == b"other writer" and not last.exists()
+
+
+def test_symlink_created_during_mkdir_does_not_redirect_output(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    mkdir = Path.mkdir
+
+    def race(self, *args, **kwargs):
+        if self == root / "book":
+            self.symlink_to(outside, target_is_directory=True)
+        return mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", race)
+    with pytest.raises(OSError, match="Expected a directory"):
+        SqlFileWriter().write(root, {"book/TEST.sql": "new"}, True)
+    assert (root / "book").is_symlink()
+    assert not list(outside.iterdir())
+
+
+def test_reject_sql_filename_as_output_directory(tmp_path):
+    with pytest.raises(OSError, match="Specify a directory"):
+        SqlFileWriter().write(tmp_path / "merged.SQL", {"book/TABLE.sql": "sql"}, True)
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("level", ["root", "book", "file"])
 def test_symlinks_do_not_redirect_writes(tmp_path, level):
     root = tmp_path / "output"

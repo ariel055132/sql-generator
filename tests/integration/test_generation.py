@@ -114,6 +114,8 @@ def test_schema_error_points_to_catalog(service, book, save_book, schema):
     [
         ("B10", "select", "COL003"),
         ("D7", "CLOB", "COL006"),
+        ("D9", "TIMESTAMP(10)", "COL006"),
+        ("D12", "NVARCHAR2(20 BYTE)", "COL006"),
         ("C4", "UC_DUP ON (LIST_ID)", "IDX001"),
         ("C4", "INDEX SELECT ON (CODE)", "IDX001"),
         ("C4", "UC_1 ON (CODE, CREATED_USER_ID); UC_2 ON (CREATED_USER_ID, CODE)", "IDX001"),
@@ -125,7 +127,7 @@ def test_reject_invalid_ddl(service, book, save_book, tmp_path, cell, value, cod
     book["DEMO"][cell] = value
     output = tmp_path / "output"
     report = service.generate(save_book(book), output, False)
-    assert any(e.code == code and e.cell_reference == cell for e in report.errors)
+    assert ("DEMO", cell, code) in [(e.sheet_name, e.cell_reference, e.code) for e in report.errors]
     assert not output.exists()
 
 
@@ -135,6 +137,23 @@ def test_lob_keys_are_rejected(service, book, save_book, key):
     book["DEMO"]["C4"] = f"{key} ON (CODE)"
     issues = service.validate(save_book(book)).errors
     assert [(e.cell_reference, e.code) for e in issues] == [("C4", "IDX001")]
+
+
+@pytest.mark.parametrize("filename", ["..xlsx", "...xlsx"])
+def test_workbook_stem_cannot_select_current_or_parent_directory(
+    book, save_book, tmp_path, service, filename
+):
+    source = save_book(book, filename)
+    original = source.read_bytes()
+    with pytest.raises(OSError) as error:
+        service.generate(source, tmp_path / "out", True)
+    # pathlib can treat an all-dot stem as part of a suffixless name.
+    if source.suffix:
+        assert str(error.value) == f"Invalid workbook filename: {source}"
+    else:
+        assert str(error.value) == "Input must be an .xlsx file"
+    assert source.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [source]
 
 
 def test_conflicting_workbook_names_fail_without_writes(book, save_book, tmp_path, service):

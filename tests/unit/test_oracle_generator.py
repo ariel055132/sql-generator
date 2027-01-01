@@ -16,6 +16,16 @@ def test_full_ddl(book, save_book):
     assert _render(save_book(book)) == expected.read_text(encoding="utf-8")
 
 
+def test_timestamp_precision_preserves_unquoted_function_default(book, save_book):
+    sheet = book["DEMO"]
+    sheet["D9"] = "TIMESTAMP(9)"
+    sheet["F9"] = "current_timestamp"
+    sql = _render(save_book(book))
+    assert (
+        "    CREATED_TIMESTAMP TIMESTAMP(9) DEFAULT CURRENT_TIMESTAMP NOT NULL," in sql.splitlines()
+    )
+
+
 def test_default_values_and_quotes(book, save_book):
     sheet = book["DEMO"]
     sheet["C2"] = "It's 測試"
