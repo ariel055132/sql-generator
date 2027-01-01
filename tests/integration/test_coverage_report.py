@@ -114,12 +114,111 @@ def test_child(tmp_path):
     assert json.loads(report.read_text())["files"][project.as_posix()]["executed_lines"] == [1]
 
 
-def test_invalid_base_and_failing_tests_do_not_report_success(project):
+@pytest.mark.parametrize("args", [(), ("--gate",)])
+def test_invalid_base_and_failing_tests_do_not_report_success(project, args):
     project.write_text("x = 1\n")
     snapshot()
-    assert run_report("--base", "absent-ref").returncode != 0
+    assert run_report(*args, "--base", "absent-ref").returncode != 0
     Path("tests/test_demo.py").write_text("def test_bad():\n    assert False\n")
-    result = run_report()
+    result = run_report(*args)
     assert result.returncode == 1
     assert "1 failed" in result.stdout
+    assert not Path("summary.md").exists()
+
+
+def test_both_gates_fail_after_writing_all_summaries(project):
+    base = snapshot()
+    project.write_text("x = 1\n# comment\ny = 2\n")
+    snapshot()
+    result = run_report("--gate", "--base", base)
+    assert result.returncode == 1, result.stdout + result.stderr
+    summary = Path("summary.md").read_text()
+    (local,) = Path(".cache/coverage").glob("*/summary.md")
+    assert local.read_text() == summary and summary in result.stdout
+    assert "## Test coverage — Failed" in summary
+    assert "Project lines | 1/3 | 33.33% | 100% | Failed" in summary
+    assert "Diff lines | 0/2 | 0.00% | 90% | Failed" in summary
+    assert "### Missing diff lines\n\n    'src/sql_generator/有 空白.py'  lines: 1, 3" in summary
+
+
+def test_empty_diff_still_checks_project_and_can_recover(project):
+    project.write_text("x = 1\n")
+    base = snapshot()
+    project.write_text("x = 1\n# comment\n")
+    snapshot()
+    result = run_report("--gate", "--base", base)
+    assert result.returncode == 1
+    assert "Project lines | 1/2 | 50.00% | 100% | Failed" in result.stdout
+    assert "Diff lines | 0/0 | N/A | 90% | N/A" in result.stdout
+
+    Path("tests/test_module.py").write_text(
+        "import runpy\n\ndef test_module():\n"
+        "    assert runpy.run_path('src/sql_generator/有 空白.py')['x'] == 1\n"
+    )
+    snapshot()
+    result = run_report("--gate", "--base", base)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "## Test coverage — Passed" in result.stdout
+    assert "Project lines | 2/2 | 100.00% | 100% | Passed" in result.stdout
+    assert "Diff lines | 0/0 | N/A | 90% | N/A" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("floor", "hits", "project_result", "diff_result", "status"),
+    [
+        (80, 9, "Passed", "Passed", 0),
+        (80, 8, "Passed", "Failed", 1),
+        (100, 9, "Failed", "Passed", 1),
+    ],
+)
+def test_diff_gate_independent_of_project(
+    project, floor, hits, project_result, diff_result, status
+):
+    # Only this disposable project uses a lower floor to isolate the diff gate.
+    config = Path("pyproject.toml")
+    config.write_text(
+        config.read_text().replace("project-line-min = 100", f"project-line-min = {floor}")
+    )
+    base = snapshot()
+    # The condition runs, but the body does not. Exactly ten lines are executable.
+    project.write_text(
+        "if __name__ == '__main__':\n"
+        + "    skipped = True\n" * (10 - hits)
+        + "value = 1\n" * (hits - 1)
+    )
+    Path("tests/test_module.py").write_text(
+        "import runpy\n\ndef test_module():\n"
+        "    assert runpy.run_path('src/sql_generator/有 空白.py')['value'] == 1\n"
+    )
+    snapshot()
+    result = run_report("--gate", "--base", base)
+    assert result.returncode == status, result.stdout + result.stderr
+    project_row = next(line for line in result.stdout.splitlines() if "| Project lines |" in line)
+    assert f"{hits + 1}/11" in project_row and project_row.endswith(
+        f"| {floor}% | {project_result} |"
+    )
+    assert f"Diff lines | {hits}/10 | {hits * 10}.00% | 90% | {diff_result}" in result.stdout
+
+
+def test_push_enforces_project_without_diff(project):
+    project.write_text("x = 1\n")
+    snapshot()
+    result = run_report("--gate")
+    assert result.returncode == 1
+    assert "Project lines | 1/2 | 50.00% | 100% | Failed" in result.stdout
+    assert "Diff lines" not in result.stdout
+
+
+def test_gate_rejects_missing_config_and_dirty_source(project):
+    base = snapshot()
+    project.write_text("x = 1\n")
+    result = run_report("--gate", "--base", base)
+    assert result.returncode != 0 and "requires a clean" in result.stderr
+
+    config = Path("pyproject.toml")
+    config.write_text(
+        config.read_text().replace("[tool.sql-generator.coverage-gate]", "[tool.other]")
+    )
+    result = run_report("--gate")
+    assert result.returncode != 0 and "Missing [tool.sql-generator.coverage-gate]" in result.stderr
     assert not Path("summary.md").exists()

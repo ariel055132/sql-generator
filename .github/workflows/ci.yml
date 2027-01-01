@@ -37,7 +37,7 @@ jobs:
         run: uv run --no-sync ruff format --check src tests scripts .codex/ruff_after_edit.py
 
   pytest:
-    # Only the PR run reports diff coverage under the required Python 3.13 name.
+    # Only the PR run enforces diff coverage under the required Python 3.13 name.
     name: pytest (Python ${{ matrix.python }})${{ github.event_name == 'push' && matrix.python == '3.13' && ' push' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,13 +63,13 @@ jobs:
       - name: Run tests
         if: matrix.python == '3.12'
         run: uv run --no-sync pytest -q
-      - name: Run tests and report coverage
+      - name: Run tests and enforce line coverage
         if: matrix.python == '3.13'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          args=()
+          args=(--gate)
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            args=(--base "${BASE_SHA:?Missing PR base SHA}")
+            args+=(--base "${BASE_SHA:?Missing PR base SHA}")
           fi
           uv run --no-sync python scripts/coverage_report.py "${args[@]}"

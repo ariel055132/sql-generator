@@ -41,6 +41,11 @@ patch = ["subprocess"]
 [tool.coverage.report]
 include_namespace_packages = true
 
+[tool.sql-generator.coverage-gate]
+# Fixed after PR #3 (cc624e7): 500 of 500 executable lines covered.
+project-line-min = 100
+diff-line-min = 90
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

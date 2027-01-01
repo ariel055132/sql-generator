@@ -1,4 +1,4 @@
-"""Run pytest once and report line, branch and optional PR diff coverage."""
+"""Run pytest once, report coverage and optionally enforce line coverage gates."""
 
 import argparse
 import json
@@ -8,6 +8,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 SOURCE = Path("src/sql_generator")
@@ -65,18 +67,65 @@ def changed_lines(base: str, head: str) -> dict[str, set[int] | None]:
     return changes
 
 
-def metric(name: str, covered: int, total: int) -> str:
-    if not 0 <= covered <= total:
-        raise ValueError(f"Invalid {name} counts: {covered}/{total}")
-    rate = f"{covered / total:.2%}" if total else "N/A"
-    return f"| {name} | {covered}/{total} | {rate} |"
+@dataclass(frozen=True)
+class Thresholds:
+    project: int
+    diff: int
+
+
+def read_thresholds(path: Path) -> Thresholds:
+    with path.open("rb") as stream:
+        config = tomllib.load(stream)
+    try:
+        settings = config["tool"]["sql-generator"]["coverage-gate"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Missing [tool.sql-generator.coverage-gate]") from exc
+
+    def minimum(key: str) -> int:
+        value = settings.get(key) if isinstance(settings, dict) else None
+        if type(value) is not int or not 0 <= value <= 100:
+            raise ValueError(f"{key} must be an integer from 0 to 100")
+        return value
+
+    return Thresholds(minimum("project-line-min"), minimum("diff-line-min"))
+
+
+@dataclass(frozen=True)
+class Metric:
+    name: str
+    covered: int
+    total: int
+    minimum: int | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.covered) is not int
+            or type(self.total) is not int
+            or not 0 <= self.covered <= self.total
+        ):
+            raise ValueError(f"Invalid {self.name} counts: {self.covered}/{self.total}")
+
+    @property
+    def failed(self) -> bool:
+        # Only the displayed percentage is rounded. A valid empty diff is N/A.
+        return self.minimum is not None and self.covered * 100 < self.minimum * self.total
+
+    def row(self, *, gate: bool) -> str:
+        rate = f"{self.covered / self.total:.2%}" if self.total else "N/A"
+        row = f"| {self.name} | {self.covered}/{self.total} | {rate} |"
+        if not gate:
+            return row
+        if self.minimum is None:
+            return f"{row} — | Report |"
+        result = "Failed" if self.failed else "Passed"
+        return f"{row} {self.minimum}% | {result if self.total else 'N/A'} |"
 
 
 def validate_report(data: dict) -> None:
     """Missing line data must never turn a measurable diff into N/A."""
     totals = data["totals"]
     files = data["files"]
-    if not data["meta"]["branch_coverage"] or not totals["num_statements"]:
+    if data["meta"]["branch_coverage"] is not True or not totals["num_statements"]:
         raise ValueError("Expected branch data and executable project lines")
     expected = {path.as_posix() for path in SOURCE.rglob("*.py")}
     if not expected or expected != files.keys():
@@ -84,11 +133,17 @@ def validate_report(data: dict) -> None:
 
     hits = statements = 0
     for name, info in files.items():
+        for key in ("executed_lines", "missing_lines"):
+            lines = info[key]
+            if not isinstance(lines, list) or any(type(n) is not int or n < 1 for n in lines):
+                raise ValueError(f"Invalid {key}: {name}")
         covered = set(info["executed_lines"])
         missing = set(info["missing_lines"])
         summary = info["summary"]
         if (
             covered & missing
+            or len(covered) != len(info["executed_lines"])
+            or len(missing) != len(info["missing_lines"])
             or len(covered) != summary["covered_lines"]
             or len(covered) + len(missing) != summary["num_statements"]
         ):
@@ -99,30 +154,16 @@ def validate_report(data: dict) -> None:
         raise ValueError("Inconsistent project totals")
 
 
-def render(data: dict, head: str, base: str | None) -> str:
+def render(
+    data: dict, head: str, base: str | None, thresholds: Thresholds | None = None
+) -> tuple[str, bool]:
+    """Return the full report and whether any line gate failed."""
     validate_report(data)
     totals = data["totals"]
     files = data["files"]
     changes = changed_lines(base, head) if base else {}
     if changes.keys() - files.keys():
         raise ValueError(f"Unmapped changes: {sorted(changes.keys() - files.keys())}")
-
-    rows = [
-        "## Test coverage",
-        "",
-        f"HEAD `{head}` · Python {platform.python_version()} · coverage.py {data['meta']['version']}",
-    ]
-    if base:
-        rows.append(f"Diff base `{base}`")
-    rows.extend(
-        [
-            "",
-            "| Metric | Covered / total | Coverage |",
-            "| --- | ---: | ---: |",
-            metric("Project lines", totals["covered_lines"], totals["num_statements"]),
-            metric("Branches", totals["covered_branches"], totals["num_branches"]),
-        ]
-    )
 
     hits = missed = 0
     diff_details = []
@@ -143,17 +184,53 @@ def render(data: dict, head: str, base: str | None) -> str:
         if missing or branches:
             lines = ", ".join(map(str, sorted(missing))) or "-"
             details.append(f"    {name!r}  lines: {lines}  branches: {', '.join(branches) or '-'}")
+
+    metrics = [
+        Metric(
+            "Project lines",
+            totals["covered_lines"],
+            totals["num_statements"],
+            thresholds.project if thresholds else None,
+        ),
+    ]
     if base:
-        rows.append(metric("Diff lines", hits, hits + missed))
+        metrics.append(
+            Metric("Diff lines", hits, hits + missed, thresholds.diff if thresholds else None)
+        )
+    metrics.append(Metric("Branches", totals["covered_branches"], totals["num_branches"]))
+
+    failed = any(metric.failed for metric in metrics)
+    title = "## Test coverage"
+    if thresholds:
+        title += " — Failed" if failed else " — Passed"
+    rows = [
+        title,
+        "",
+        f"HEAD `{head}` · Python {platform.python_version()} · coverage.py {data['meta']['version']}",
+    ]
+    if base:
+        rows.append(f"Diff base `{base}`")
+    header = "| Metric | Covered / total | Coverage |"
+    separator = "| --- | ---: | ---: |"
+    if thresholds:
+        header += " Threshold | Result |"
+        separator += " ---: | --- |"
+    rows.extend(["", header, separator])
+    rows.extend(metric.row(gate=thresholds is not None) for metric in metrics)
     if diff_details:
         rows.extend(["", "### Missing diff lines", "", *diff_details])
     rows.extend(["", "### Missing lines and branches", "", *(details or ["None"])])
-    return "\n".join(rows) + "\n"
+    return "\n".join(rows) + "\n", failed
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="Compare a committed base ref to the checked-out HEAD")
+    parser.add_argument(
+        "--gate",
+        action="store_true",
+        help="Enforce project line coverage and, with --base, diff line coverage from pyproject.toml",
+    )
     args = parser.parse_args()
     head = commit("HEAD")
     base = commit(args.base) if args.base is not None else None
@@ -161,6 +238,8 @@ def main() -> int:
         raise ValueError("Diff coverage requires a clean src/sql_generator tree")
 
     root = Path.cwd()
+    config = root / "pyproject.toml"
+    thresholds = read_thresholds(config) if args.gate else None
     cache = root / ".cache/coverage"
     cache.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(dir=cache))
@@ -172,7 +251,7 @@ def main() -> int:
             "pytest",
             "-q",
             "--cov",
-            f"--cov-config={root / 'pyproject.toml'}",
+            f"--cov-config={config}",
             f"--cov-report=json:{report}",
         ],
         env={**os.environ, "COVERAGE_FILE": str(run / ".coverage")},
@@ -181,13 +260,13 @@ def main() -> int:
     if result.returncode:
         return result.returncode
 
-    summary = render(json.loads(report.read_text(encoding="utf-8")), head, base)
+    summary, failed = render(json.loads(report.read_text(encoding="utf-8")), head, base, thresholds)
     print(summary)
     (run / "summary.md").write_text(summary, encoding="utf-8")
     if target := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(target).open("a", encoding="utf-8") as stream:
             stream.write(summary)
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
