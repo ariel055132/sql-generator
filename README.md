@@ -1,5 +1,7 @@
 # SQL Generator
 
+[![CI](https://github.com/ariel055132/sql-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/ariel055132/sql-generator/actions/workflows/ci.yml)
+
 將一份或多份固定版型的 Excel Schema 轉為 Oracle 19c DDL。每份 Excel 對應一個資料夾，每張表產生一份 UTF-8 SQL，包含該表的序列、主鍵、唯一限制、索引和註解。安裝後可離線使用，工具不會連線到資料庫或執行 SQL。
 
 ## 開始使用
@@ -114,12 +116,17 @@ UC_DEMO_01 ON (CODE, CREATED_USER_ID);
 
 ## 開發及測試
 
-啟用專案虛擬環境後執行以下指令。測試在暫存目錄建立模擬工作簿，並以 [預期 DDL](tests/fixtures/demo.sql) 核對完整輸出。無需取得業務文件或資料庫帳號。
+[GitHub Actions](https://github.com/ariel055132/sql-generator/actions/workflows/ci.yml) 會在每次 push 以及 PR 建立、更新程式碼或重新開啟時執行 CI。已開啟 PR 的分支再次推送時，會分別檢查推送的提交和 PR 的預合併結果。
+
+CI 在 Ubuntu 上平行執行 Ruff 和 Python 3.12、3.13 的 pytest。Ruff 只檢查程式碼與格式，涵蓋 `src/`、`tests/` 和 Codex Hook 腳本。測試會在暫存目錄建立模擬工作簿，並以 [預期 DDL](tests/fixtures/demo.sql) 核對完整輸出，無需業務文件或 Oracle 帳號。
+
+在專案根目錄執行以下指令，可用本機 Python 版本重現檢查。若依賴宣告與 `uv.lock` 不一致，安裝步驟會失敗。
 
 ```sh
-pytest -q
-ruff check src tests
-ruff format --check src tests
+uv sync --locked --dev
+uv run --no-sync ruff check --no-fix src tests .codex/ruff_after_edit.py
+uv run --no-sync ruff format --check src tests .codex/ruff_after_edit.py
+uv run --no-sync pytest -q
 ```
 
 [類別圖](docs/class-diagram.png) · [Mermaid 原始碼](docs/class-diagram.mmd)
