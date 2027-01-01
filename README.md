@@ -125,3 +125,18 @@ ruff format --check src tests
 [類別圖](docs/class-diagram.png) · [Mermaid 原始碼](docs/class-diagram.mmd)
 
 CLI 呼叫 SchemaService 逐份讀取與驗證工作簿。OracleSqlGenerator 逐表產生 DDL，SqlFileWriter 負責暫存、發布與失敗復原。擴充資料庫時可實作 SqlGenerator 介面，並同步處理目標資料庫的型別、函式和驗證規則。原始 Excel、產生的業務 SQL、虛擬環境與快取應留在本機。
+
+### 提交前自動檢查
+
+每份新 clone 在專案根目錄執行一次以下指令。只使用 SQL 產生工具時可略過這一步。
+
+```sh
+uv sync --locked --no-python-downloads
+uv run --no-sync pre-commit install
+```
+
+執行 `git commit` 時，[pre-commit](.pre-commit-config.yaml) 只檢查已暫存的 Python 檔案，先用 Ruff 修正可安全修復的問題，再格式化程式碼。提交時請確保 Git 能找到 `uv`。Hook 離線使用專案 `.venv` 裡的 Ruff，更新 `uv.lock` 後請重新執行上述同步指令。
+
+若 Ruff 修改檔案或仍有錯誤，本次提交會中止。請用 `git diff` 檢視修改、修正剩餘問題，再用 `git add -p` 選擇要暫存的內容，確認 `git diff --cached` 後重新提交。Hook 不會自動暫存修改或執行 pytest。
+
+可用 `uv run --no-sync pre-commit run --all-files` 主動檢查所有受版本控制的 Python 檔案。這個指令也會套用修正與格式化。
