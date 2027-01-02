@@ -133,6 +133,12 @@ uv run --no-sync pytest -q
 
 CLI 呼叫 SchemaService 逐份讀取與驗證工作簿。OracleSqlGenerator 逐表產生 DDL，SqlFileWriter 負責暫存、發布與失敗復原。擴充資料庫時可實作 SqlGenerator 介面，並同步處理目標資料庫的型別、函式和驗證規則。原始 Excel、產生的業務 SQL、虛擬環境與快取應留在本機。
 
+### Claude PR 初審
+
+同一儲存庫內、目標為 `main` 且符合權限條件的 PR，建立或從草稿轉為可審查時，GitHub Actions 會依主幹的 [REVIEW.md](REVIEW.md) 呼叫 Claude Code 初審。`github-actions[bot]` 會在 PR 貼出摘要，有具體問題時也會留下繁體中文行內留言。每張 PR 只發表一次初審，後續推送不會自動複審。
+
+初審使用維護者的 Claude 訂閱額度。請先了解[送審範圍、憑證設定與失敗處理](docs/stage-8-claude-review.md)。測試與覆蓋率仍由 CI 獨立檢查。
+
 ### 測試覆蓋率
 
 在 GitHub Actions 的 Summary 查看 Python 3.13 的 **Test coverage**。同一次 pytest 會收集 CLI 子程序的執行結果。PR 的必要檢查 `pytest (Python 3.13)` 會分別判定兩項行覆蓋率，任一項未達標就會阻擋合併。一般推送的 `pytest (Python 3.13) push` 只強制 Project 門檻。

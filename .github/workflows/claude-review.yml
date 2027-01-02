@@ -1,0 +1,87 @@
+name: Claude PR review
+
+# Only the default branch supplies executable code. Never check out the PR head.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, ready_for_review, reopened, synchronize]
+
+permissions: {}
+concurrency:
+  group: claude-initial-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.repository == 'ariel055132/sql-generator' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type == 'User' &&
+      github.event.sender.type == 'User' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    environment:
+      name: claude-review
+      deployment: false
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+      report: ${{ steps.claude.outputs.report }}
+    steps:
+      - name: Load trusted scripts and rules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check eligibility and prepare the diff
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/claude_review.py prepare
+
+      - name: Verify Claude Code 2.1.358 for Linux x64
+        if: steps.prepare.outputs.ready == 'true'
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 2 --max-time 120 -o cli.tgz \
+            https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz
+          test "$(openssl dgst -sha512 -binary cli.tgz | openssl base64 -A)" = 'hJzq7K+oWwLZAe6VlpCAvk2WE3ZQKybzSveBE3a+9VD5ICQHkoc+J5wu1aiabJuTafMImHES9i9CQYI6LfF1KA=='
+          tar -xOzf cli.tgz package/claude > claude
+          chmod 700 claude
+          ./claude --version
+
+      - name: Review with subscription OAuth
+        id: claude
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: python3 -I scripts/claude_review.py review
+
+  publish:
+    needs: review
+    if: needs.review.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Load trusted publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the PR again and submit one review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_REPORT: ${{ needs.review.outputs.report }}
+        run: python3 -I scripts/claude_review.py publish
