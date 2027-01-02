@@ -24,9 +24,33 @@ def require(condition, message):
         raise Stop(message)
 
 
+def git_failure(command, result):
+    # Only emit fixed labels. Hook and remote output may contain credentials or private data.
+    message = f"git {command} failed (exit {result.returncode})."
+    if command in ("commit", "push"):
+        output = (result.stdout + "\n" + result.stderr).lower()
+        for hook in ("Ruff lint", "Ruff format"):
+            if re.search(rf"{hook.lower()}[^\n]*failed", output):
+                message += f" {hook} failed."
+        for cause in (
+            "files were modified by this hook",
+            "authentication failed",
+            "permission denied",
+            "could not read username",
+            "non-fast-forward",
+            "remote rejected",
+            "pre-receive hook declined",
+            "failed to sign",
+        ):
+            if cause in output:
+                message += f" {cause}."
+    return message + " Inspect local and remote state."
+
+
 def git(*args):
     result = subprocess.run(["git", *args], text=True, capture_output=True, timeout=90)
-    require(result.returncode == 0, f"git {args[0]} failed. Inspect local and remote state.")
+    if result.returncode:
+        raise Stop(git_failure(args[0], result))
     return result.stdout.rstrip("\n")
 
 
@@ -210,8 +234,6 @@ def deliver(data, commit=None, push=False):
         return {"next": "refresh", "fix": local}
 
     pending = pending_replies(data, local)
-    if not pending:
-        return {"next": "done", "fix": local}
     ci = data.get("ci")
     if not ci or ci.get("status") != "completed":
         return {"next": "wait", "fix": local}
@@ -230,6 +252,8 @@ def deliver(data, commit=None, push=False):
         ),
         "No successful PR CI for this fix.",
     )
+    if not pending:
+        return {"next": "done", "fix": local, "ci": ci["id"]}
     return {"next": "reply", "fix": local, "ci": ci["id"], "pending": pending}
 
 

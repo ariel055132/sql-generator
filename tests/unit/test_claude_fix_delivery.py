@@ -206,6 +206,7 @@ def staged(tmp_path, monkeypatch, data):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    monkeypatch.setenv("LC_ALL", "C")
     monkeypatch.setenv("GIT_TEMPLATE_DIR", "")
     remote = str(tmp_path / "remote.git")
     monkeypatch.setattr(delivery, "REMOTES", {remote})
@@ -279,8 +280,46 @@ def test_deliver_once_and_resume_at_every_boundary(staged):
     (pending,) = reply["pending"]
     assert pending["comment_id"] == 12
     record_reply(staged, pending["marker"])
-    assert deliver(staged) == {"next": "done", "fix": fix}
+    del staged["ci"]
+    assert deliver(staged)["next"] == "wait"
+    staged["ci"] = {**ci, "status": "in_progress"}
+    assert deliver(staged)["next"] == "wait"
+    for conclusion in ("failure", "cancelled"):
+        staged["ci"] = {**ci, "conclusion": conclusion}
+        with pytest.raises(delivery.Stop, match="CI"):
+            deliver(staged)
+    staged["ci"] = {**ci, "id": 102, "jobs": [dict(j, run_id=102) for j in ci["jobs"]]}
+    assert deliver(staged) == {"next": "done", "fix": fix, "ci": 102}
     assert not thread["is_resolved"]
+
+
+def test_hook_failure_reports_known_cause_without_echoing_private_output(staged):
+    hook = Path(".git/hooks/pre-commit")
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\necho 'Ruff lint...................Failed'\n"
+        "echo 'files were modified by this hook' >&2\n"
+        "echo 'https://user:private-value@example.org' >&2\nexit 1\n"
+    )
+    hook.chmod(0o755)
+    with pytest.raises(delivery.Stop, match="Ruff lint") as exc:
+        delivery.deliver(staged, commit="fix: sample")
+    assert "files were modified by this hook" in str(exc.value)
+    assert "private-value" not in str(exc.value)
+    assert delivery.git("rev-list", "--count", "HEAD") == "1"
+
+
+def test_rejected_push_reports_cause_and_preserves_local_commit(staged):
+    fix = delivery.deliver(staged, commit="fix: sample")["fix"]
+    hook = Path(delivery.git("remote", "get-url", "origin")) / "hooks/pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho 'private-value' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    with pytest.raises(delivery.Stop, match="remote rejected") as exc:
+        delivery.deliver(staged, push=True)
+    assert "private-value" not in str(exc.value)
+    assert delivery.git("rev-parse", "HEAD") == fix
+    delivery.check_remote(BRANCH, staged["target"]["reviewed"])
 
 
 def test_stops_on_unverified_git_state(staged):
