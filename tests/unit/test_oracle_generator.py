@@ -16,6 +16,12 @@ def test_full_ddl(book, save_book):
     assert _render(save_book(book)) == expected.read_text(encoding="utf-8")
 
 
+def test_sequence_is_noncycling(book, save_book):
+    sql = _render(save_book(book))
+    sequence = sql.split("CREATE SEQUENCE APP.S_DEMO", 1)[1].split(";", 1)[0]
+    assert "NOCYCLE" in sequence.split()
+
+
 def test_timestamp_precision_preserves_unquoted_function_default(book, save_book):
     sheet = book["DEMO"]
     sheet["D9"] = "TIMESTAMP(9)"

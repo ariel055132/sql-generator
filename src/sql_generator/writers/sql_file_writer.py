@@ -42,7 +42,7 @@ def _rollback(published: list[tuple[Path, Path | None, os.stat_result]]) -> list
     failures = []
     for target, backup, installed in reversed(published):
         try:
-            if backup is not None and not os.path.samestat(installed, target.lstat()):
+            if not os.path.samestat(installed, target.lstat()):
                 raise OSError(f"File changed during rollback: {target}")
             if backup is None:
                 target.unlink()

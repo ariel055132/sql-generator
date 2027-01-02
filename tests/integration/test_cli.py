@@ -144,7 +144,7 @@ def test_internal_failure(monkeypatch, capsys):
     monkeypatch.setattr(cli, "app", fail)
     with pytest.raises(SystemExit) as error:
         cli.main()
-    assert error.value.code != 0
+    assert error.value.code == 3
     assert "Internal error" in capsys.readouterr().err
 
 
@@ -195,6 +195,30 @@ def test_batch_error_blocks_entire_run_and_single_input_is_independent(
     assert (root / "A" / "DEMO.sql").read_bytes() == b"saved"
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["empty", "existing"])
+def test_batch_rejects_invalid_first_workbook(run_cli, book, save_book, tmp_path, existing):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    save_book(book, folder / "B.xlsx")
+    book["DEMO"]["E7"] = "V"
+    save_book(book, folder / "A.xlsx")
+    root = tmp_path / "output"
+    targets = {root / name / "DEMO.sql": name.encode() for name in ("A", "B")}
+    if existing:
+        for target, content in targets.items():
+            target.parent.mkdir(parents=True)
+            target.write_bytes(content)
+
+    result = run_cli("generate")
+
+    assert result.returncode == 1
+    assert "A.xlsx: [COL005] DEMO!E7" in result.stderr
+    if existing:
+        assert {p: p.read_bytes() for p in root.rglob("*.sql")} == targets
+    else:
+        assert not root.exists()
+
+
 def test_batch_overwrites_by_default_and_preserves_unrelated_files(
     run_cli, book, save_book, tmp_path
 ):
@@ -219,7 +243,7 @@ def test_batch_overwrites_by_default_and_preserves_unrelated_files(
     assert result.returncode == 0 and not result.stderr
     assert b"Updated comment" in old.read_bytes()
     assert b"Updated comment" not in first.read_bytes()
-    assert extra.exists()
+    assert extra.read_bytes() == b"manual"
 
 
 def test_no_workbooks_and_corrupt_workbook(run_cli, book, save_book, tmp_path):

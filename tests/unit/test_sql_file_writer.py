@@ -95,11 +95,15 @@ def test_replaced_target_aborts_publish_and_rolls_back_earlier_files(tmp_path, m
     assert set(root.rglob("*")) == {folder, old, last}
 
 
-def test_rollback_preserves_external_replacement_and_reports_backup(tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "overwritten"])
+def test_rollback_preserves_external_replacement_and_reports_recovery(
+    tmp_path, monkeypatch, existing
+):
     root = tmp_path / "output"
     first = root / "book" / "FIRST.sql"
     first.parent.mkdir(parents=True)
-    first.write_bytes(b"original")
+    if existing:
+        first.write_bytes(b"original")
     replacement = tmp_path / "replacement"
     replacement.write_bytes(b"other writer")
     last = first.with_name("LAST.sql")
@@ -117,7 +121,11 @@ def test_rollback_preserves_external_replacement_and_reports_backup(tmp_path, mo
         SqlFileWriter().write(root, {"book/FIRST.sql": "changed", "book/LAST.sql": "last"}, True)
     (recovery,) = root.glob(".sql-generator-*")
     assert f"Recovery files: {recovery}" in str(error.value)
-    assert (recovery / "book" / "FIRST.bak").read_bytes() == b"original"
+    backup = recovery / "book" / "FIRST.bak"
+    if existing:
+        assert backup.read_bytes() == b"original"
+    else:
+        assert not backup.exists()
     assert first.read_bytes() == b"other writer" and not last.exists()
 
 
