@@ -195,6 +195,47 @@ def test_batch_error_blocks_entire_run_and_single_input_is_independent(
     assert (root / "A" / "DEMO.sql").read_bytes() == b"saved"
 
 
+@pytest.mark.parametrize(
+    "invalid_books",
+    [("A",), ("B",), ("C",), ("A", "B")],
+    ids=["first", "middle", "last", "first-and-middle"],
+)
+@pytest.mark.parametrize("existing_output", [False, True], ids=["no-output", "existing-output"])
+def test_batch_validation_failure_leaves_files_untouched(
+    run_cli, book, save_book, tmp_path, invalid_books, existing_output
+):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    sources = {}
+    for name in ("A", "B", "C"):
+        book["DEMO"]["E7"] = "V" if name in invalid_books else None
+        source = save_book(book, folder / f"{name}.xlsx")
+        sources[source] = source.read_bytes()
+
+    root = tmp_path / "output"
+    saved = {}
+    if existing_output:
+        # Leave C absent so the same run checks both overwrites and new files.
+        saved = {
+            root / "A" / "DEMO.sql": b"saved A",
+            root / "B" / "DEMO.sql": b"saved B",
+            root / "MANUAL.sql": b"unrelated",
+        }
+        for path, content in saved.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    result = run_cli("generate")
+
+    assert result.returncode == 1 and not result.stdout
+    for name in invalid_books:
+        assert f"{name}.xlsx: [COL005] DEMO!E7" in result.stderr
+    assert f"Validation failed. Total errors: {len(invalid_books)}" in result.stderr.splitlines()
+    assert all(path.read_bytes() == original for path, original in sources.items())
+    assert root.exists() == existing_output
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == saved
+
+
 def test_batch_overwrites_by_default_and_preserves_unrelated_files(
     run_cli, book, save_book, tmp_path
 ):
