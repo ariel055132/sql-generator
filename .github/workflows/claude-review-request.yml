@@ -1,0 +1,23 @@
+name: Claude review request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, ready_for_review, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  request:
+    if: >-
+      github.repository == 'ariel055132/sql-generator' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type == 'User' &&
+      github.event.sender.type == 'User' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Notify the default branch without checking out code or transferring files
+        run: echo 'Review requested. The default branch will verify eligibility.'

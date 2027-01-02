@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 REPO = "ariel055132/sql-generator"
+REQUEST = ".github/workflows/claude-review-request.yml"
 MARKER = "<!-- sql-generator:claude-initial:v1 -->"
 BOT = "github-actions[bot]"
 MAX_FILES = 60
@@ -67,7 +68,7 @@ def public_repo(repo):
     )
 
 
-def current(pr, head, base):
+def current(pr, head, base, branch):
     return (
         pr["state"] == "open"
         and not pr["draft"]
@@ -76,12 +77,18 @@ def current(pr, head, base):
         and public_repo(pr["base"]["repo"])
         and pr["base"]["ref"] == "main"
         and pr["base"]["sha"] == base
+        and pr["head"]["ref"] == branch
         and pr["head"]["sha"] == head
     )
 
 
-def trusted_users(author):
-    for user in {author, os.environ["GITHUB_ACTOR"], os.environ["GITHUB_TRIGGERING_ACTOR"]}:
+def trusted_users(author, run):
+    users = {author, os.environ["GITHUB_ACTOR"], os.environ["GITHUB_TRIGGERING_ACTOR"]}
+    for actor in (run["actor"], run["triggering_actor"]):
+        if actor["type"] != "User":
+            return False
+        users.add(actor["login"])
+    for user in users:
         if not re.fullmatch(r"[a-zA-Z0-9-]+", user):
             return False
         if api(f"collaborators/{user}/permission")["permission"] not in {
@@ -335,29 +342,59 @@ def submit(endpoint, head, findings, anchors):
     print(f"Published review {response['id']} for {head} with {len(comments)} inline comments.")
 
 
+def requested_pr(event):
+    """Only GitHub's association is trusted. Never read artifacts or PR-supplied identifiers."""
+    run = event["workflow_run"]
+    repo = event["repository"]
+    if (
+        os.environ["GITHUB_EVENT_NAME"] != "workflow_run"
+        or os.environ["GITHUB_REF"] != "refs/heads/main"
+        or os.environ["GITHUB_REPOSITORY"] != REPO
+        or not public_repo(repo)
+        or event["action"] != "completed"
+        or run["event"] != "pull_request"
+        or run["conclusion"] != "success"
+        or run["path"].split("@", 1)[0] != REQUEST
+        or run["head_repository"]["id"] != repo["id"]
+    ):
+        return None
+    linked = run["pull_requests"]
+    if len(linked) != 1:
+        raise ReviewError("Expected one GitHub-linked PR. Check the review request run.")
+    pr = linked[0]
+    if (
+        pr["base"]["ref"] != "main"
+        or pr["base"]["repo"]["id"] != repo["id"]
+        or pr["head"]["repo"]["id"] != repo["id"]
+        or pr["head"]["sha"] != run["head_sha"]
+        or pr["head"]["ref"] != run["head_branch"]
+    ):
+        return None
+    return int(pr["number"])
+
+
 def process(stage, folder):
     if stage == "review":
         review(folder)
         return
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    expected = event["pull_request"]
-    base, head = os.environ["GITHUB_SHA"], expected["head"]["sha"]
-    if (
-        os.environ["GITHUB_REPOSITORY"] != REPO
-        or not public_repo(event.get("repository"))
-        or not current(expected, head, base)
-        or event["sender"]["type"] != "User"
-        or not trusted_users(expected["user"]["login"])
-    ):
+    number = requested_pr(event)
+    if not number:
         print("Skipping ineligible event.")
         return
-    endpoint = f"pulls/{int(event['number'])}"
+    run = event["workflow_run"]
+    base, head, branch = os.environ["GITHUB_SHA"], run["head_sha"], run["head_branch"]
+    endpoint = f"pulls/{number}"
     pr = api(endpoint)
-    if not current(pr, head, base) or already_reviewed(endpoint):
-        print("Skipping stale PR or completed initial review.")
+    if (
+        not current(pr, head, base, branch)
+        or not trusted_users(pr["user"]["login"], run)
+        or already_reviewed(endpoint)
+    ):
+        print("Skipping ineligible, stale or already reviewed PR.")
         return
     diff, anchors = changes(endpoint, pr)
-    if not current(api(endpoint), head, base):
+    if not current(api(endpoint), head, base, branch):
         print("PR changed while reading the diff. Skipping.")
         return
     if stage == "prepare":
