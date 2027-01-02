@@ -51,7 +51,7 @@ class SchemaService:
                 raise OSError(f"Output directory collision: {folders[key]} and {source}")
             folders[key] = source
             reports[source] = self.validate(source)
-        if any(not report.is_valid() for report in reports.values()):
+        if not reports[sources[-1]].is_valid():
             return reports
 
         # A single explicitly selected workbook can itself be a link to a
