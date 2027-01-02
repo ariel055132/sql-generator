@@ -187,3 +187,25 @@ def test_keep_backup_when_restore_itself_fails(tmp_path, monkeypatch):
     (backup,) = tmp_path.glob(".sql-generator-*/book/A.bak")
     assert backup.read_bytes() == b"original"
     assert b.read_bytes() == b"untouched"
+
+
+def test_rollback_preserves_replacement_of_new_file(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    first = root / "book" / "FIRST.sql"
+    last = first.with_name("LAST.sql")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"other writer")
+    link = os.link
+
+    def fail_last(src, dst):
+        if dst == last:
+            assert first.read_bytes() == b"new"
+            replacement.replace(first)
+            raise PermissionError("last write blocked")
+        return link(src, dst)
+
+    monkeypatch.setattr(os, "link", fail_last)
+    with pytest.raises(OSError, match="File changed during rollback"):
+        SqlFileWriter().write(root, {"book/FIRST.sql": "new", "book/LAST.sql": "last"}, True)
+    assert first.read_bytes() == b"other writer"
+    assert not last.exists()

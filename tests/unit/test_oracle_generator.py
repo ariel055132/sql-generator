@@ -57,3 +57,9 @@ def test_multiple_keys_and_prefixes(book, save_book):
     )
     assert "CREATE INDEX APP.IDX_1\n    ON APP.DEMO (CODE ASC, UPDATED_TIMESTAMP DESC);" in sql
     assert "CREATE INDEX APP.X2\n    ON APP.DEMO (CREATED_USER_ID);" in sql
+
+
+def test_sequence_never_cycles_independently_of_fixture(book, save_book):
+    sql = _render(save_book(book))
+    sequence = sql.split("CREATE SEQUENCE APP.S_DEMO", 1)[1].split(";", 1)[0]
+    assert sequence.split() == ["START", "WITH", "1", "INCREMENT", "BY", "1", "NOCYCLE"]

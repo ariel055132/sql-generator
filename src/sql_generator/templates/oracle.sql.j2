@@ -3,7 +3,7 @@
 CREATE SEQUENCE {{ table.schema_name }}.{{ table.sequence_name }}
     START WITH 1
     INCREMENT BY 1
-    CYCLE;
+    NOCYCLE;
 
 CREATE TABLE {{ name }} (
 {% for column in table.columns %}

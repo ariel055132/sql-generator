@@ -144,7 +144,7 @@ def test_internal_failure(monkeypatch, capsys):
     monkeypatch.setattr(cli, "app", fail)
     with pytest.raises(SystemExit) as error:
         cli.main()
-    assert error.value.code != 0
+    assert error.value.code == 3
     assert "Internal error" in capsys.readouterr().err
 
 
@@ -219,7 +219,7 @@ def test_batch_overwrites_by_default_and_preserves_unrelated_files(
     assert result.returncode == 0 and not result.stderr
     assert b"Updated comment" in old.read_bytes()
     assert b"Updated comment" not in first.read_bytes()
-    assert extra.exists()
+    assert extra.read_bytes() == b"manual"
 
 
 def test_no_workbooks_and_corrupt_workbook(run_cli, book, save_book, tmp_path):
@@ -271,3 +271,15 @@ def test_custom_output_via_symlink_parent(run_cli, book, save_book, tmp_path):
     source = save_book(book)
     result = run_cli("generate", "-i", source, "-o", alias / "nested", "--force")
     assert result.returncode == 2 and not list(directory.rglob("*.sql"))
+
+
+def test_invalid_first_workbook_blocks_valid_last_workbook(run_cli, book, save_book, tmp_path):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    save_book(book, folder / "Z.xlsx")
+    book["DEMO"]["E7"] = "V"
+    save_book(book, folder / "A.xlsx")
+    result = run_cli("generate")
+    assert result.returncode == 1
+    assert "A.xlsx: [COL005] DEMO!E7" in result.stderr
+    assert not (tmp_path / "output").exists()
