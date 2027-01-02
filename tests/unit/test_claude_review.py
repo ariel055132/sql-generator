@@ -6,12 +6,13 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from scripts import claude_review as cr
 
 HEAD = "a" * 40
 BASE = "b" * 40
-REPOSITORY = {"full_name": cr.REPO, "private": False, "visibility": "public"}
+REPOSITORY = {"id": 17, "full_name": cr.REPO, "private": False, "visibility": "public"}
 FAKE_SECRET = "sk-ant-" + "test"
 FILE = {
     "filename": "src/service.py",
@@ -35,17 +36,34 @@ def run(tmp_path, monkeypatch):
         "draft": False,
         "changed_files": 1,
         "user": {"type": "User", "login": "author"},
-        "head": {"sha": HEAD, "repo": REPOSITORY.copy()},
+        "head": {"sha": HEAD, "repo": REPOSITORY.copy(), "ref": "example"},
         "base": {"sha": BASE, "repo": REPOSITORY.copy(), "ref": "main"},
     }
     event = {
-        "number": 13,
+        "action": "completed",
         "repository": REPOSITORY,
-        "pull_request": deepcopy(pr),
-        "sender": {"type": "User"},
+        "workflow_run": {
+            "event": "pull_request",
+            "conclusion": "success",
+            "path": ".github/workflows/claude-review-request.yml",
+            "actor": {"type": "User", "login": "sender"},
+            "triggering_actor": {"type": "User", "login": "rerunner"},
+            "head_repository": {"id": 17},
+            "head_branch": "example",
+            "head_sha": HEAD,
+            "pull_requests": [
+                {
+                    "number": 13,
+                    "head": {"sha": HEAD, "ref": "example", "repo": {"id": 17}},
+                    "base": {"sha": BASE, "ref": "main", "repo": {"id": 17}},
+                }
+            ],
+        },
     }
     for k, v in {
         "GITHUB_REPOSITORY": cr.REPO,
+        "GITHUB_EVENT_NAME": "workflow_run",
+        "GITHUB_REF": "refs/heads/main",
         "GITHUB_ACTOR": "author",
         "GITHUB_TRIGGERING_ACTOR": "other",
         "GITHUB_EVENT_PATH": str(tmp_path / "event"),
@@ -97,6 +115,94 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(cr, "call_claude", fake_claude)
     state.generate = generate
     return state
+
+
+def test_review_request_and_main_workflow_are_separate():
+    request = yaml.load((cr.ROOT / cr.REQUEST).read_text(), Loader=yaml.BaseLoader)
+    review = yaml.load(
+        (cr.ROOT / ".github/workflows/claude-review.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    assert request["on"] == {
+        "pull_request": {
+            "branches": ["main"],
+            "types": ["opened", "ready_for_review", "reopened", "synchronize"],
+        }
+    }
+    assert request["permissions"] == {} and list(request["jobs"]) == ["request"]
+    job = request["jobs"]["request"]
+    assert not {"environment", "permissions", "secrets", "uses"} & job.keys()
+    assert "draft" in job["if"] and "head.repo.full_name" in job["if"]
+    [step] = job["steps"]
+    assert set(step) == {"name", "run"} and step["run"].startswith("echo '")
+    assert review["on"] == {
+        "workflow_run": {"workflows": [request["name"]], "types": ["completed"]}
+    }
+    assert review["permissions"] == {}
+    assert "workflow_run.pull_requests[0].number" in review["concurrency"]["group"]
+    reviewer, publisher = review["jobs"]["review"], review["jobs"]["publish"]
+    assert reviewer["environment"]["name"] == "claude-review"
+    assert reviewer["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert "environment" not in publisher
+    assert publisher["permissions"] == {"contents": "read", "pull-requests": "write"}
+    for job in (reviewer, publisher):
+        checkout, *steps = job["steps"]
+        assert checkout["with"] == {"ref": "${{ github.sha }}", "persist-credentials": "false"}
+        assert all("uses" not in step for step in steps)
+        assert all(
+            ("CLAUDE_CODE_OAUTH_TOKEN" in s.get("env", {})) == (s.get("id") == "claude")
+            for s in steps
+        )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("event", "push"),
+        ("conclusion", "failure"),
+        ("path", ".github/workflows/other.yml"),
+        ("head_repository", {"id": 18}),
+        ("head_sha", "c" * 40),
+        ("head_branch", "other"),
+        ("actor", {"type": "Bot", "login": "bot"}),
+        ("triggering_actor", {"type": "Bot", "login": "bot"}),
+    ],
+)
+def test_wrong_request_cannot_send_code(run, field, value):
+    path = run.tmp / "event"
+    event = json.loads(path.read_text())
+    event["workflow_run"][field] = value
+    path.write_text(json.dumps(event))
+    cr.process("prepare", run.tmp)
+    assert not any("/files" in q for q in run.calls) and not (run.tmp / "out").exists()
+
+
+@pytest.mark.parametrize("n", [0, 2])
+def test_do_not_guess_pr_from_branch_or_title(run, n):
+    path = run.tmp / "event"
+    event = json.loads(path.read_text())
+    event["workflow_run"]["pull_requests"] *= n
+    path.write_text(json.dumps(event))
+    with pytest.raises(cr.ReviewError, match="GitHub-linked"):
+        cr.process("prepare", run.tmp)
+    assert not run.calls
+
+
+@pytest.mark.parametrize("side", ["head", "base"])
+def test_wrong_linked_repository(run, side):
+    path = run.tmp / "event"
+    event = json.loads(path.read_text())
+    event["workflow_run"]["pull_requests"][0][side]["repo"]["id"] = 18
+    path.write_text(json.dumps(event))
+    cr.process("prepare", run.tmp)
+    assert not run.calls
+
+
+@pytest.mark.parametrize("login", ["sender", "rerunner"])
+def test_upstream_actors_rechecked_before_post(run, login):
+    run.generate()
+    run.levels[login] = "read"
+    cr.process("publish", run.tmp)
+    assert not run.posts
 
 
 def test_publish_one_review_and_never_repeat_initial(run):
