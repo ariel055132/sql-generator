@@ -21,6 +21,14 @@
 
 工作不會改碼、核准、解決討論或合併。請逐項確認留言，依現有主幹規則處理討論。原有 Ruff、pytest 與覆蓋率門檻維持不變。
 
+## 由本機 Codex 交付已驗證的修正
+
+在 sql-generator 工作階段中，可指定「依 Claude 的行內意見修正這張 PR，驗證後提交、推回原分支並回覆原串」。[deliver-claude-fix](../.agents/skills/deliver-claude-fix/SKILL.md) 會在授權範圍內使用現有 Git 和 GitHub 連線。這一步需要本機 Codex 執行，不會建立背景監聽或新增 GitHub 憑證。
+
+Codex 逐項確認問題並驗證修正後，固定受審提交、原留言和已測試的檔案內容。[交付腳本](../scripts/claude_fix_delivery.py) 每次最多提交或推送一次。修正提交的 PR CI 通過後，Codex 才在各原串附上提交和測試證據，讀回確認，保留討論供審查者複核。中斷時用原始目標和最新狀態續做，避免重複提交或留言。若分支、權限或內容不符就停止。此步驟不觸發 Claude 複審、不解決討論、不合併。
+
+離線執行 `uv run --no-sync pytest -q tests/unit/test_claude_fix_delivery.py` 可使用暫存 Git 儲存庫驗證流程，不會推送至 GitHub 或發表留言。
+
 ## 維護者設定
 
 1. 在 GitHub 的 Settings → Environments 建立 `claude-review`。Deployment branches and tags 選 Selected branches and tags，僅新增 Branch `main`，不新增 Tag。先確認限制已儲存。
