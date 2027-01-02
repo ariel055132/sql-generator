@@ -136,7 +136,7 @@ def main() -> None:
         raise SystemExit(2) from exc
     except Exception as exc:
         typer.echo(f"Internal error: {exc}", err=True)
-        raise SystemExit(3) from exc
+        raise SystemExit(2) from exc
 
 
 if __name__ == "__main__":
